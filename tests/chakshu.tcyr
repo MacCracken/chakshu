@@ -64,6 +64,81 @@ fn _t_cli(ai, a, b, c, d, e) {
     return cli_parse(n, &_t_argv, ai);
 }
 
+# The _proc_sort table: five 56-byte records between two guard words.
+var _t_recs[37];
+var T_GUARD = 0x5A5A5A5A5A5A5A5A;
+
+fn _t_rec(i, pid, cpu, rss, state, comm, uid) {
+    var r = _proc_recs + i * PROC_REC_SIZE;
+    var k = 0;
+    while (k < PROC_REC_SIZE) { store8(r + k, 0); k = k + 1; }
+    store64(r + 0, pid);
+    store64(r + 8, cpu);
+    store64(r + 16, rss);
+    store64(r + 24, state);
+    memcpy(r + 32, comm, strlen(comm));
+    store64(r + 48, uid);
+    return 0;
+}
+
+# The uid each fixture pid is given, and the comm.
+fn _t_uid(pid) {
+    if (pid == 10) { return 4000000002; }
+    if (pid == 30) { return 4000000001; }
+    if (pid == 50) { return 4000000001; }
+    return 0;
+}
+fn _t_comm(pid) {
+    if (pid == 10) { return "bravo"; }
+    if (pid == 20) { return "echo"; }
+    if (pid == 30) { return "alpha"; }
+    if (pid == 40) { return "delta"; }
+    return "charlie";
+}
+var _t_no_uid = 0;
+
+fn _t_sort_fixture(no_uid) {
+    _t_no_uid = no_uid;
+    store64(&_t_recs, T_GUARD);
+    store64(&_t_recs + 8 + 5 * PROC_REC_SIZE, T_GUARD);
+    _t_rec(0, 40,  5, 300, 83, _t_comm(40), _t_uid(40));
+    _t_rec(1, 10, 90, 100, 82, _t_comm(10), _t_uid(10));
+    _t_rec(2, 30,  5, 900, 83, _t_comm(30), _t_uid(30));
+    _t_rec(3, 20, 50, 200, 90, _t_comm(20), _t_uid(20));
+    _t_rec(4, 50,  0, 500, 83, _t_comm(50), _t_uid(50));
+    if (no_uid == 1) {
+        var i = 0;
+        while (i < 5) { store64(_proc_recs + i * PROC_REC_SIZE + 48, 0 - 1); i = i + 1; }
+    }
+    _proc_n = 5;
+    return 0;
+}
+
+# The table holds pids a..e in that order, each row still carries its own comm
+# and uid, and nothing outside the table was written.
+fn _t_sort_expect(a, b, c, d, e, what) {
+    assert_eq(load64(_proc_recs + 0 * PROC_REC_SIZE), a, what);
+    assert_eq(load64(_proc_recs + 1 * PROC_REC_SIZE), b, what);
+    assert_eq(load64(_proc_recs + 2 * PROC_REC_SIZE), c, what);
+    assert_eq(load64(_proc_recs + 3 * PROC_REC_SIZE), d, what);
+    assert_eq(load64(_proc_recs + 4 * PROC_REC_SIZE), e, what);
+    var whole = 1;
+    var i = 0;
+    while (i < 5) {
+        var r = _proc_recs + i * PROC_REC_SIZE;
+        var pid = load64(r);
+        if (streq(r + 32, _t_comm(pid)) == 0) { whole = 0; }
+        var want = _t_uid(pid);
+        if (_t_no_uid == 1) { want = 0 - 1; }
+        if (load64(r + 48) != want) { whole = 0; }
+        i = i + 1;
+    }
+    if (load64(&_t_recs) != T_GUARD) { whole = 0; }
+    if (load64(&_t_recs + 8 + 5 * PROC_REC_SIZE) != T_GUARD) { whole = 0; }
+    assert_eq(whole, 1, "every row kept its comm and uid, and nothing else was written");
+    return 0;
+}
+
 fn main() {
     alloc_init();
 
@@ -486,12 +561,12 @@ fn main() {
     # PTY suite all green while the busiest process silently vanished from the
     # table — the exact failure the monitor exists to prevent. `_proc_cmp(a,b,k)`
     # returns positive when `a` sorts BEFORE `b`. Record layout:
-    #   +0 pid  +8 cpu_pct  +16 rss  +24 state  +32 comm[16]
+    #   +0 pid  +8 cpu_pct  +16 rss  +24 state  +32 comm[16]  +48 uid
     test_group("processes.cyr — sort comparator direction");
-    var ra[48];
-    var rb[48];
+    var ra[PROC_REC_SIZE];
+    var rb[PROC_REC_SIZE];
     var z = 0;
-    while (z < 48) { store8(&ra + z, 0); store8(&rb + z, 0); z = z + 1; }
+    while (z < PROC_REC_SIZE) { store8(&ra + z, 0); store8(&rb + z, 0); z = z + 1; }
 
     # CPU and MEM are DESCENDING: the bigger number sorts first.
     store64(&ra + 8, 90); store64(&rb + 8, 10);
@@ -506,10 +581,10 @@ fn main() {
     assert(_proc_cmp(&rb, &ra, SORT_PID) < 0, "SORT_PID is antisymmetric");
 
     # Equal keys compare 0 — this is what makes the insertion sort stable.
-    var re1[48];
-    var re2[48];
+    var re1[PROC_REC_SIZE];
+    var re2[PROC_REC_SIZE];
     var y = 0;
-    while (y < 48) { store8(&re1 + y, 0); store8(&re2 + y, 0); y = y + 1; }
+    while (y < PROC_REC_SIZE) { store8(&re1 + y, 0); store8(&re2 + y, 0); y = y + 1; }
     store64(&re1 + 8, 42); store64(&re2 + 8, 42);
     assert_eq(_proc_cmp(&re1, &re2, SORT_CPU), 0, "equal cpu% compares 0 (sort stays stable)");
 
@@ -519,6 +594,38 @@ fn main() {
     assert(_proc_cmp(&ra, &rb, SORT_NAME) > 0, "SORT_NAME puts 'alpha' before 'zulu'");
     assert(_proc_cmp(&rb, &ra, SORT_NAME) < 0, "SORT_NAME is antisymmetric");
     assert_eq(_proc_cmp_comm(&ra + 32, &ra + 32), 0, "identical comm compares 0");
+
+    # ----- _proc_sort over whole records (v0.12.2) --------------------
+    # Until v0.12.2 the sort lifted each 56-byte record into a 48-byte local, so
+    # the uid landed on whatever the compiler had put next to it. On aarch64 that
+    # is the loop counter, and the uid is -1 unless the sort is by user: the sort
+    # never ended. CI runs this suite on aarch64 for that reason; on x86_64 the
+    # old code passes. The orders below are worked out by hand from the fixture.
+    test_group("processes.cyr — _proc_sort moves whole records");
+    _proc_recs = &_t_recs + 8;             # one guard word on either side
+    _t_sort_fixture(0);
+    _proc_sort(SORT_CPU);                  # cpu 90, 50, 5, 5, 0 — 40 and 30 tie
+    _t_sort_expect(10, 20, 40, 30, 50, "SORT_CPU: descending, a tie keeps its order");
+    _proc_sort(SORT_MEM);                  # rss 900, 500, 300, 200, 100
+    _t_sort_expect(30, 50, 40, 20, 10, "SORT_MEM: descending");
+    _proc_sort(SORT_PID);
+    _t_sort_expect(10, 20, 30, 40, 50, "SORT_PID: ascending");
+    _proc_sort(SORT_NAME);                 # alpha, bravo, charlie, delta, echo
+    _t_sort_expect(30, 10, 50, 40, 20, "SORT_NAME: ascending");
+    # The two high uids have no account, so they show as numbers, and a digit
+    # sorts before the "root" of uid 0. Within one user the lower pid is first.
+    _proc_sort(SORT_USER);
+    _t_sort_expect(30, 50, 10, 20, 40, "SORT_USER: by name, then pid");
+    # What the samplers hand over for every other sort: no uid read yet.
+    _t_sort_fixture(1);
+    _proc_sort(SORT_CPU);
+    _t_sort_expect(10, 20, 40, 30, 50, "SORT_CPU with every uid still -1");
+    _proc_n = 1;
+    _proc_sort(SORT_CPU);
+    assert_eq(load64(_proc_recs), 10, "a table of one row is left alone");
+    _proc_n = 0;
+    assert_eq(_proc_sort(SORT_CPU), 0, "an empty table sorts");
+    _proc_recs = 0;
 
     test_group("proc.cyr — /proc/net/dev aggregation + lo exclusion");
     # 2 header lines, then lo (excluded) + eth0 (included).
@@ -743,6 +850,10 @@ fn main() {
     assert_eq(_t_cli(0, "--rows", "5x", 0, 0, 0), CLI_USAGE, "--rows 5x");
     assert_streq(cli_err(), "chakshu: --rows: '5x' is not a valid number", "bad int message names --rows");
     assert_eq(_t_cli(0, "--top", "99999999999999999999", 0, 0, 0), CLI_USAGE, "an overflowing --top does not wrap");
+    # Below i64 as well. Before cmdit 1.5.3 this was taken for a flag, and the
+    # message said that --rows wants a value.
+    assert_eq(_t_cli(0, "--rows", "-99999999999999999999", 0, 0, 0), CLI_USAGE, "--rows below i64");
+    assert_streq(cli_err(), "chakshu: --rows: '-99999999999999999999' is not a valid number", "--rows below i64 is a bad number, not a missing one");
     assert_eq(_t_cli(0, "--top=0", 0, 0, 0, 0), CLI_USAGE, "--top=0");
     assert_streq(cli_err(), "chakshu: --top: N must be >= 1", "range message, flag named without =value");
     assert_eq(_t_cli(0, "--pid", "0", 0, 0, 0), CLI_USAGE, "--pid 0");
@@ -841,4 +952,4 @@ fn main() {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+syscall(SYS_EXIT, exit_code);

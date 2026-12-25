@@ -102,7 +102,9 @@ same as `-p --bogusflag`. Until v0.9.4 `--explain` was the one path that did not
 ⚠ `--explain` exits **0 only when the model answered**. If hoosh is unreachable or its reply is
 unusable, it still prints the redacted context it would have sent — that is what makes the prompt
 inspectable offline, and `tests/with_logs_smoke.py` reads it — and then exits **1** (since v0.12.0;
-it exited 0 before).
+it exited 0 before). A gateway that sends nothing for ten minutes before its reply has ended counts as
+one that did not answer (since v0.12.2; on Linux there was no limit before). On AGNOS the limit is 30
+seconds, as it was.
 
 ⚠ **The AI-only flags on the lean `shu`** — `--explain` and `--with-logs` — are usage errors,
 exit **2**, with a message naming `shu-ai`. (Until v0.12.0 `--explain` exited 1 there.)
@@ -121,7 +123,7 @@ Fixed order. Optional lines are marked; everything else always appears.
 host: <hostname>  up: <Nd HH:MM>  load: <l1 l5 l15>|n/a
 kern: <kernel>  distro: <distro>
 proc: <cpu model> (<N> cores)
-gpu:  <name> (PCI <vendor>:<device>)[  busy <N>%  vram <U>/<T> MiB  <N>°C]   (optional)
+gpu:  <name>[  busy <N>%[  vram <U>/<T> MiB][  <N>°C]][ (<N> MiB)][, ...]    (optional)
 mem:  <U> MiB used / <T> MiB total
       buff <N> MiB / cache <N> MiB
 swap: <U> MiB used / <T> MiB total | none configured
@@ -140,10 +142,26 @@ wide, clipped (never widened) and never cut inside a UTF-8 character. **No line 
 ends in whitespace**; the `disk:` and `net:` lines did until v0.12.1. A table row ends with the
 process's own cmdline, which may.
 
+The `gpu:` line has one entry for each accelerator that ai-hwaccel lists: GPUs, NPUs and other AI
+cards. `<name>` is ai-hwaccel's, for example `AMD Radeon (PCI 0x1002:0x1638)`; the parentheses belong
+to the name. After the name comes at most one of two things:
+
+- **The live fields**, for a card whose driver publishes a busy percentage (`gpu_busy_percent` in DRM
+  sysfs; amdgpu does). `busy` comes first. `vram` and the temperature follow, each only if the
+  driver publishes it.
+- **The memory size in parentheses**, for every other entry, if ai-hwaccel gives one. This includes a
+  card whose driver publishes a temperature or its memory in use but no busy percentage: neither is
+  shown. The size is not always a reading. For an NVIDIA or Intel GPU and for most NPUs and AI cards
+  it is a fixed figure.
+
+On AGNOS the second form is the only one, and the name carries the kernel's tag for the GPU instead
+of a PCI id (`AMD Radeon (gfx90c/DCN2.1)`). chakshu prints it since v0.12.2, on a kernel that reports
+a GPU through `gpu_caps`.
+
 Where a source is unreadable the field reads `n/a` rather than `0` — a measured zero and an
 unmeasurable value are different facts. AGNOS has no procfs: there the table and the cpu, disk and
 net rates come from agnos syscalls (`proclist` #99 and its counters, since v0.9.8 – v0.10.1), and
-`load:` reads `n/a` because agnos exposes no load average.
+`load:` reads `n/a` because agnos keeps no load average.
 
 ## TUI key bindings
 
@@ -156,7 +174,9 @@ net rates come from agnos syscalls (`proclist` #99 and its counters, since v0.9.
 | `k` | kill selected (confirm required) |
 | `?` | AI explanation overlay (`shu-ai`; `Esc`/`q` cancels) |
 
-⚠ `Esc` clears the filter and cancels the overlay. It does **not** quit.
+⚠ `Esc` clears the filter and cancels the overlay. It does **not** quit. The overlay hears it while an
+answer is coming in and, since v0.12.2, in a silence too, once the gateway has sent the head of its
+reply. hoosh sends that at once. On AGNOS the second needs agnos 1.57.18 or later.
 
 ## Environment
 

@@ -4,7 +4,7 @@
 > volatile state (version, pins, sizes, test counts) is in [`state.md`](state.md). This file
 > answers one question: *what is left to reach v1.0, and in which release does it land?*
 >
-> **Current: v0.12.1.** | **Last Updated**: 2026-10-31 (the 0.12.1 fixes)
+> **Current: v0.12.2.** | **Last Updated**: 2026-12-24 (cyrius 6.7.24, the aarch64 process table)
 
 ---
 
@@ -12,8 +12,8 @@
 
 The monitor is feature-complete. Five of the six v1.0 criteria are met. What remains is **settling
 and freezing the CLI contract**, on cmdit; **fixing what the freeze would lock in wrong**;
-**refreshing the evidence** (benchmarks and a security audit, both older than three toolchain
-minors); and **the distribution acts**. No new monitor features are planned before 1.0.
+**refreshing the evidence** (benchmarks and a security audit, both from the cyrius 6.5
+minor); and **the distribution acts**. No new monitor features are planned before 1.0.
 
 The release numbers below are proposals. Each version bump stays the owner's call.
 
@@ -21,6 +21,7 @@ The release numbers below are proposals. Each version bump stays the owner's cal
 |---|---|---|
 | ~~0.12.0~~ | ~~The CLI on cmdit; every contract question decided~~ | ✅ **shipped 2026-10-31.** No open question in `cli-contract.md`; identity bar run; `check.sh` green |
 | ~~0.12.1~~ | ~~Fix what the freeze would lock in~~ | ✅ **shipped 2026-10-31.** `-p` line shape correct for every pid width; no byte-clipped UTF-8 anywhere |
+| ~~0.12.2~~ | ~~cyrius 6.7.24, newer dependencies, the aarch64 process table~~ | ✅ **shipped 2026-12-24.** `shu -p` and the unit suite run on aarch64 in CI; darshana's window size on AGNOS |
 | **0.13.0** | v1.0 evidence and hygiene | §8 fully defined and re-measured; delta audit filed; required root files; AGNOS artifacts in `release.yml` |
 | **1.0.0** | Freeze and ship | contract marked frozen; distribution acts done |
 
@@ -35,11 +36,11 @@ The release numbers below are proposals. Each version bump stays the owner's cal
 | # | Criterion | State |
 |---|---|---|
 | 1 | **CLI surface frozen and documented**: every flag's argument shape, the exit-code matrix, the semver policy | ⚠️ **Settled, not frozen.** Every question in [`docs/cli-contract.md`](../cli-contract.md) was decided at v0.12.0 and is recorded there. It freezes at 1.0.0 |
-| 2 | **Test coverage adequate for the surface** | ✅ **Met.** 357 monitor + 53 AI unit assertions, smoke, 16 PTY scenarios, 35 AGNOS-QEMU checks, plus the literal-length, toolchain-pin and no-libc gates. The argument parser has its own unit groups since v0.12.0 (149 assertions through `cmdit_parse_argv`, mutation-checked 11/11) |
-| 3 | **Benchmarks captured** in `docs/benchmarks.md` | ⚠️ **Captured, but stale.** Taken at v0.9.6 on cyrius 6.5.41, three toolchain minors ago. It records a **miss** on the 1 Hz CPU budget (0.600 % against < 0.5 %), and §8's first-frame row has no definition. Re-measured in 0.13.0 |
+| 2 | **Test coverage adequate for the surface** | ✅ **Met.** 410 monitor + 69 AI unit assertions, smoke, 19 PTY scenarios and six for the `?` overlay against a stub gateway, 37 AGNOS-QEMU checks, plus the literal-length, toolchain-pin, no-libc, large-buffer and aarch64 gates. The argument parser has its own unit groups since v0.12.0 (149 assertions through `cmdit_parse_argv`, mutation-checked 11/11) |
+| 3 | **Benchmarks captured** in `docs/benchmarks.md` | ⚠️ **Captured, but stale.** Taken at v0.9.6 on cyrius 6.5.41, two toolchain minors ago. It records a **miss** on the 1 Hz CPU budget (0.600 % against < 0.5 %), and §8's first-frame row has no definition. Re-measured in 0.13.0 |
 | 4 | **≥1 downstream consumer green** | ✅ **Substituted (v0.9.5), reason recorded.** Nothing can import a binary. The substitute checks what the criterion exists to check: the frozen surface is driven end to end on every push by `scripts/smoke.sh`, `tests/integration_smoke.py` and, on a real AGNOS kernel, `tests/agnos_qemu.py`. ⚠ Reversible: restore the original criterion if chakshu ever grows a library surface |
 | 5 | **CHANGELOG complete** from v0.1.0 onward | ✅ **Met** |
-| 6 | **Security audit PASS** in `docs/audit/` | ⚠️ **Met at v0.9.4** ([`2026-08-25-audit.md`](../audit/2026-08-25-audit.md): 38 raised, 14 confirmed, all fixed and gated). The standards require an audit before every release, and the AGNOS proclist parser, the C1/UTF-8 scrubbers, the no-libc refusal and sandhi 1.13 all postdate it. A delta audit lands in 0.13.0 |
+| 6 | **Security audit PASS** in `docs/audit/` | ⚠️ **Met at v0.9.4** ([`2026-08-25-audit.md`](../audit/2026-08-25-audit.md): 38 raised, 14 confirmed, all fixed and gated). The standards require an audit before every release, and the AGNOS proclist parser, the C1/UTF-8 scrubbers, the no-libc refusal and sandhi 1.11 – 1.14 all postdate it. A delta audit lands in 0.13.0 |
 
 ---
 
@@ -84,6 +85,25 @@ A patch, corrective only. Detail in the CHANGELOG's `[0.12.1]`.
       7-digit pid row in the TUI); `agnos_qemu.py` scenario 7 (`shu -p | shu`). Each fails against
       v0.12.0. The namespace cases skip where unprivileged user namespaces are refused.
 
+## 0.12.2 — cyrius 6.7.24 and the aarch64 process table ✅ shipped 2026-12-24
+
+A patch: the toolchain, the dependencies and two faults. Detail in the CHANGELOG's `[0.12.2]`.
+
+- [x] **The process table renders on aarch64.** `_proc_sort` lifted each 56-byte record into a
+      48-byte buffer, and on aarch64 the 8 bytes past it were the sort's own loop counter. The
+      buffer is sized by `PROC_REC_SIZE` now, a `const`. CI builds the lean `shu` for aarch64 and
+      runs the unit suite and `shu -p` under qemu.
+- [x] **The `?` overlay of `shu-ai` can be left while the gateway is silent**, and ends at the
+      answer's `[DONE]` instead of at the end of the connection. `--explain` gives up after ten
+      minutes of silence. sandhi 1.14's new `Connection: close, TE` header made the second urgent:
+      some servers keep the connection open for it.
+- [x] **darshana 1.8.1.** 1.8.0's AGNOS `tty_winsize` needs cyrius 6.7.22 or later (it calls
+      `sys_chan_winsz`, new there), so the pin moved first. No code change. Inside a terminal
+      emulator's window the TUI gets that window's size instead of the console's, once the emulator
+      sets one. Until it does, `tty_winsize(0)` still gives the console's grid, so the "no
+      framebuffer console" exit does not start firing there.
+- [x] mihi 1.4.0, ai-hwaccel 2.6.0, cmdit 1.5.3 and niyama 1.2.3.
+
 ## 0.13.0 — v1.0 evidence and hygiene
 
 A minor, because §8 changes. Nothing here adds a feature.
@@ -92,16 +112,17 @@ A minor, because §8 changes. Nothing here adds a feature.
       `docs/benchmarks.md` on the current toolchain with `tests/bench_tui.py`. If the CPU budget
       is still missed at the named workload, apply benchmarks.md's own lead: make the rest of the
       per-pid walk lazy, as the USER read was (0.866 % → 0.517 %).
-- [ ] **Make §8's size row name the shipped (DCE'd) binary.** With cmdit the plain lean build is
-      791,016 B, over 768 KB, while the shipped one is 483,816 B. The row has always meant the
-      shipped binary, but it does not say so.
+- [ ] **Make §8's size row name the shipped (DCE'd) binary.** The row has always meant that one, but
+      it does not say so. At v0.12.0 the difference mattered: the plain lean build was over 768 KB
+      and the shipped one was not. Under cyrius 6.7.24 both are inside it (542,936 and 275,296 B),
+      so nothing forces the edit; the row is still ambiguous.
 - [ ] **Delta security audit** → `docs/audit/YYYY-MM-DD-audit.md`, covering what postdates
       2026-08-25:
   - the AGNOS proclist parser (`src/proc_agnos.cyr`);
   - every `tty_sanitize_buf` path (comm, cmdline, log lines, the watch ring, the model's answer);
   - the `src/nolibc.cyr` refusal under 6.6.20's last-definition binding;
   - the cmdit parse surface;
-  - sandhi 1.10 → 1.13 (the hoosh transport);
+  - sandhi 1.10 → 1.14 (the hoosh transport);
   - `--watch`'s NDJSON reader and `--with-logs`' path validator, re-read against today's code.
 - [ ] **Required root files**: `SECURITY.md` and `CODE_OF_CONDUCT.md`. The standards say every
       repo ships them and that `cyrius init` scaffolds them; take them from its templates rather
@@ -112,9 +133,13 @@ A minor, because §8 changes. Nothing here adds a feature.
 - [ ] **`scripts/version-bump.sh`**, from the standards' layout. A cut edits `VERSION`,
       `CHAKSHU_VERSION` and the CHANGELOG by hand today, and `check.sh` only catches a mismatch
       afterwards.
-- [ ] **State the process ceiling.** `PROC_MAX` is a hard 8,192 (`src/processes.cyr:35`), coupled
+- [ ] **State the process ceiling.** `PROC_MAX` is a hard 8,192 (`src/processes.cyr:38`), coupled
       to `_tui_filtered_idx`. Past it, processes are left out of the table, the busiest
       included. Either document it under the contract's limits or size both from the live count.
+- [ ] **Two graphics cards of the same model show the first one's figures twice.** `gpu_card_for`
+      (`src/gpu.cyr`) finds an entry's DRM card by its PCI ids, and equal cards have equal ids. Seen
+      with two made-up amdgpu cards at 11 % and 22 % busy: both entries read 11 %, in v0.12.1 as in
+      v0.12.2. The second entry has to take the second card with those ids.
 - [ ] Record the AGNOS decision (D3) and the versioning ADR (D4).
 
 ## 1.0.0 — freeze and ship
@@ -179,7 +204,8 @@ the third is down to one field. On agnos 1.57.14 under QEMU (`agnos_qemu.py`, 35
 - the TUI, the filter, the kill confirm and the `?` overlay all work;
 - `shu-ai` builds for AGNOS.
 
-What remains degraded on AGNOS: **load average reads `n/a`** (upstream; see below), and
+What remains degraded on AGNOS: **load average reads `n/a`** (agnos keeps none, by policy; see
+"Load average on AGNOS" below), and
 `--with-logs` fails closed, because its path validator needs procfs.
 
 ⚠ **New constraint.** The first base ISO deliberately excludes the T4 AI layer, hoosh included
@@ -215,22 +241,24 @@ None gates 1.0; each is allowed after the freeze by the contract's semver policy
   `--completions SHELL` flag or as files in the release tarball.
 - **A man page.** Low value on AGNOS, which has no man viewer in any ISO tier, but expected by
   Linux packagers.
-- **aarch64: the process table never renders.** `shu -p` on a Raspberry Pi 4 prints every header
-  line through `net:`, then spins at 100 % CPU; under qemu-aarch64 it exits 2 at the same point.
-  It is pre-existing (v0.10.3 behaves the same). The unit suite passes on the Pi (208/208), so the
-  fault is in the per-pid sample → sort → render path. aarch64 is not a supported target, and its
-  lean build is over the 768 KB target. Fix before adding it to the release matrix.
-- **The lean build's ten `undefined function 'bayan_json_v_*'` warnings** are ai-hwaccel 2.5.5
+- **aarch64 as a release target.** The process table renders there since v0.12.2, CI runs the unit
+  suite and `shu -p` under qemu, and the lean build is 682,240 B, inside the 768 KB target. What
+  is left is a run on a real board (the Raspberry Pi 4 that showed the fault) and an
+  `aarch64-linux` row in `release.yml`.
+- **The lean build's ten `undefined function 'bayan_json_v_*'` warnings** are ai-hwaccel 2.6.0
   code that is never reached, and DCE removes it. They clear when ai-hwaccel stops referencing
   bayan without requiring it. Supplying `bayan-json` would add bytes only to silence a warning.
 
 ---
 
-## Blocked upstream
+## Load average on AGNOS
 
-- **Load average on AGNOS.** agnos `sysinfo` #35 is a 40-byte struct with no `loads[]`, so `load:`
-  reads `n/a`. Filed upstream. (The process table, per-process CPU% / MEM%, and the disk and net
-  counters that used to be listed here were all resolved by v0.10.1; see the CHANGELOG.)
+agnos `sysinfo` #35 is a 40-byte struct with no `loads[]`, so `load:` reads `n/a`. This is not
+waiting on the kernel: agnos rules a load average out of it (`agnos-userland-abi.md`), and answered
+chakshu's request by naming a tally in userland as the way to have one. `proclist` #99 already
+gives the process states such a tally would count. It would be a new feature, so it is not planned
+before 1.0. (The process table, per-process CPU% / MEM%, and the disk and net counters that used to
+be listed here as blocked upstream were all resolved by v0.10.1; see the CHANGELOG.)
 
 ---
 

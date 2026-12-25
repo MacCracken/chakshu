@@ -4,6 +4,248 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.12.2] — 2026-12-24 — cyrius 6.7.24, and the process table on aarch64
+
+A patch. The toolchain moves to cyrius 6.7.24, the last 6.7 release, and the git dependencies move
+with it. Two faults of chakshu's own are repaired: the process sort on aarch64, and the `?` overlay
+of `shu-ai`, which could not be left while the gateway was silent. On x86_64 Linux no flag changes,
+and five things that a user can see do, all described below:
+- the `gpu:` line can list accelerators that it missed;
+- three flags name a very low number as a bad number, not as a missing one;
+- `shu` runs where it cannot open `/proc/self/cmdline`. It used to exit 1 there;
+- in `shu-ai`, `Esc`, `q` and SIGTERM end the `?` overlay while the model is still loading, and the
+  overlay ends by itself once the answer is complete;
+- `shu-ai --explain` gives up on a gateway that has sent nothing for ten minutes.
+
+### Fixed
+
+#### On aarch64, the process table never appeared
+
+`shu -p` printed every header line and then used 100 % of a core without ever printing the table;
+the TUI has the same sort in it. This was on the roadmap since v0.11.0, when it was seen on a
+Raspberry Pi 4.
+
+- **Cause:** `_proc_sort` (`src/processes.cyr`) lifts one record at a time into a local buffer. The
+  record grew from 48 to 56 bytes at v0.9.5, for the USER column, and the buffer stayed at 48. Each
+  lift wrote the uid 8 bytes past its end. On aarch64 those bytes are the sort's loop counter, and
+  the uid is -1 unless the sort is by user, so the sort started over for ever.
+- **On x86_64** the same write landed on bytes that nothing read again, in every build tested. The
+  tables there were right.
+- **Repair:** the buffer is `var tmp[PROC_REC_SIZE]`, and `PROC_REC_SIZE` is a `const`. The size
+  stood in the source as two separate numbers, which is how the two came apart. `src/watch.cyr`
+  sized a buffer and its record with two numbers as well, equal ones; they share a `const` now.
+  The other local buffers were read against their use; none is too small.
+- **aarch64 is still not a release target.** This was proven under qemu, not on a board.
+
+#### `shu-ai`: the `?` overlay could not be left while the gateway was silent
+
+The overlay looked at the keyboard and at SIGTERM only when a piece of the answer arrived, and it
+took the end of the connection for the end of the answer.
+
+- **While a model was still loading**, `Esc`, `q` and SIGTERM did nothing until its first word. This
+  is what v0.12.1 does with hoosh 3.0.2 and a provider that takes its time.
+- **With a gateway that keeps the connection open after the answer**, the whole answer stood on the
+  screen without `[any key to close]`, and neither a key nor SIGTERM ended the program. hoosh closes
+  the connection. The new sandhi would have made this common with other gateways; see its request
+  header below.
+- **Repair:** the answer ends at its `[DONE]` event, and the overlay looks for `Esc`, `q` and
+  SIGTERM ten times a second while nothing arrives. If it is left before the first word, it says
+  `cancelled.`
+- **What stays:** until the gateway has sent the head of its reply, no key is heard. hoosh sends the
+  head at once. With a gateway that does not, the overlay ends after ten minutes. One that sends no
+  `[DONE]` and does not close holds the overlay until `Esc`, `q` or SIGTERM, or until ten minutes of
+  silence.
+- This was not run on AGNOS. By the standard library's source, the look in a silence needs agnos
+  1.57.18 or later there.
+
+#### `shu-ai --explain` waited for ever for a gateway that had gone silent
+
+It now gives up after ten minutes without a byte. It says so, prints the context as it does for an
+unreachable gateway, and exits 1. Ten minutes is twice what hoosh gives a silent provider. On AGNOS
+the standard library's sockets give up after 30 seconds, and that stays. By the source, `--explain`
+said "unreachable" there and now names the silence; it was not run.
+
+#### A number below the 64-bit range is reported as a bad number
+
+`--rows -99999999999999999999` said "`--rows` requires N", as if the value were missing. It now says
+that the value "is not a valid number", as it already did for a number above the range. The same
+goes for `--pid` and `--explain`, and for the lowest 64-bit number itself. The exit code was 2 and
+stays 2. The repair is cmdit 1.5.3's.
+
+### Changed — cyrius `6.7.18` → `6.7.24` (both manifests)
+
+The language asked for no change in chakshu's source. The standard library's copies of the libraries
+that chakshu uses moved too: sandhi 1.13.7 → 1.14.10, sakshi 2.5.10 → 2.7.1, bayan 1.11.1 → 1.11.7.
+The eight sandhi functions that v0.12.1's `src/ai.cyr` called keep their signatures.
+
+**`shu-ai` sends a new request header.** sandhi now writes `Connection: close, TE` where it wrote
+`Connection: close`. A server that compares the header with the bare word `close` no longer
+recognises it and keeps the connection open. Python's `http.server` is one.
+
+- The `?` overlay does not depend on the close any more, by the repair above.
+- `--explain` is the same for a reply that gives its length or is chunked, as HTTP/1.1 asks of a
+  connection that stays open. When such a server sends a reply with neither, nothing marks its end:
+  v0.12.1 printed the answer, or named the bad status, at once; v0.12.2 waits its ten minutes and
+  reports silence.
+
+**On Linux `shu` no longer needs `/proc` to read its command line and environment.** Since cyrius
+6.7.21 the standard library takes both from the process's own initial stack. Where `/proc` is not
+mounted, or no file descriptor is free, v0.12.1 answered every command line tried with "cannot read
+the command line" and exit 1. `--version` and `--help` now answer there, and a usage error exits 2
+again. `-p` prints what it can without `/proc`: no memory figures, `n/a` for the rates, and no rows.
+
+### Changed — dependencies
+
+| dep | was | now | why this tag |
+|---|---|---|---|
+| darshana | 1.7.0 | **1.8.1** | latest |
+| mihi | 1.3.2 | **1.4.0** | latest |
+| ai-hwaccel | 2.5.5 | **2.6.0** | mihi 1.4.0's own pin (the tracking rule); also latest |
+| cmdit | 1.5.0 | **1.5.3** | latest |
+| niyama (`ai/`) | 1.1.0 | **1.2.3** | what 6.7.24 ships, byte-identical (`cmp`); 1.2.4 is the latest |
+| bayan (`ai/`) | 1.11.1 | — | block removed, see below |
+
+Both lockfiles were written again from an empty `lib/`.
+
+**What it changes on AGNOS:**
+
+- **The TUI follows the size of a terminal emulator's window** (darshana 1.8.0), once the emulator
+  has set one. Until then it gets the console's grid, as before. darshana 1.8.0 needs cyrius 6.7.22
+  or later for its AGNOS build, so the pin had to move first.
+- **The `gpu:` line can appear.** mihi 1.4.0 asks the AGNOS kernel for its GPU, and `shu` prints the
+  name and the memory size. AGNOS publishes no busy, VRAM-use or temperature reading. No AGNOS
+  machine with a GPU has run this yet: under QEMU the kernel reports none, and the line is left out.
+
+**What it changes on Linux:**
+
+- **The `gpu:` line can list more accelerators** (ai-hwaccel 2.6.0). None of it was seen on real
+  hardware; it was checked with a made-up PCI list and made-up device nodes.
+  - Groq cards are found on the PCI bus, and each gets an entry, with or without a driver. v0.12.1
+    printed one entry for any number of cards, and only if `/dev` had a `groq*` node. With two cards
+    added to the PCI list, v0.12.2 ends the line with `, Groq LPU (230 MiB), Groq LPU (230 MiB)`
+    where v0.12.1 shows nothing of them.
+  - Samsung and MediaTek NPUs are also found under `/dev/vertex10`, and under `/dev/apusys` or
+    `/dev/mdlactl`. Of the old names in `/dev`, only `samsung_npu0` and `mtk_mdla0` still count.
+- **By its changelog, mihi 1.4.0's GPU probe no longer powers up a second GPU that is switched off.**
+  chakshu then reads DRM sysfs itself for the live figures. Neither was tested here on a machine with
+  such a GPU.
+
+**`[deps.bayan]` is gone from `ai/cyrius.cyml`.** `cyrius deps` keeps the toolchain's own
+`lib/bayan.cyr`, so the block chose no bytes, and every resolve printed `refusing to overwrite stdlib
+leaf 'bayan'`. The binary has the same size without it.
+
+### Tests
+
+- **`tests/chakshu.tcyr` 370 → 410:**
+  - a group that sorts a small table by each of the five keys, and checks the order, that every row
+    keeps its name and uid, and that nothing outside the table is written. With the old 48-byte
+    buffer it crashes on aarch64. On x86_64 it passes even so, which is why it now runs on aarch64
+    too;
+  - `--rows` with a number below the 64-bit range.
+- **`scripts/aarch64-check.sh`, new, in CI and in `check.sh`:** builds the lean `shu` for aarch64,
+  runs the unit suite, and runs `shu -p`, which must end within a minute with a header and five
+  sorted rows. It needs `qemu-aarch64` (Debian and Ubuntu: `qemu-user`).
+- **`scripts/bigbuf-check.sh`, new:** the 64 KiB large-buffer gate was two copies, in `ci.yml` and in
+  `check.sh`, and both skipped an array whose size is a name. It is one script now and reads `const`
+  sizes. A size it cannot read is a finding.
+- **`tests/integration_smoke.py` failed on a busy machine**, on a correct `shu`. The program did not
+  change for it.
+  - Scenario 5 typed `n` a fixed time after `k`. Opening the kill confirm discards keys that are
+    already waiting, so an early `n` was lost: three of four runs at v0.12.1 failed there. It now
+    waits until the prompt is on the screen, and so do the other scenarios that answer one.
+  - Scenario 16 takes the reader away and expects the teardown to be cut off, not a frame. It did not
+    wait for the end of the first frame. On a processor shared with twelve busy loops it failed 6
+    times of 8 and now 0 of 8; it still fails every time with the teardown order that it is there to
+    catch.
+- **`ai/tests/chakshu-ai.tcyr` 53 → 69:** a stream ends at `[DONE]`, and not at a delta with that
+  text; both calls give up on a gateway that takes the request and never answers. It also builds
+  without its three `undefined function` warnings.
+- **`tests/hoosh_stub_smoke.py` drives the `?` overlay too**, in a PTY, against a gateway that never
+  closes a streamed reply: a whole answer, `Esc` in the middle of one, `Esc`, `q` and SIGTERM in a
+  silence, and a 404. With v0.12.1's `shu-ai` four of the six fail. The stub's 404 had no
+  `Content-Length`, which leaves a client waiting; it has one now.
+- Both unit suites end through `SYS_EXIT` instead of a literal 60, which is not `exit` on AGNOS.
+
+### Sizes
+
+The middle column is v0.12.1's source and dependencies, with only the toolchain moved.
+
+| binary | v0.12.1 (6.7.18) | toolchain only | v0.12.2 |
+|---|---:|---:|---:|
+| lean `shu`, DCE'd (**shipped**) | 487,912 | 267,000 | **275,296** |
+| lean `shu` | 791,016 | 521,496 | 542,936 |
+| `shu-ai`, DCE'd (**shipped**) | 1,764,744 | — | **922,440** |
+| `shu-ai` | 3,378,568 | — | 2,751,344 |
+| `shu`, AGNOS | 801,776 | — | 551,208 |
+| `shu-ai`, AGNOS | 3,346,952 | — | 2,742,928 |
+| `shu`, aarch64 (not shipped) | 934,168 | — | 682,240 |
+
+The plain lean build is inside the 768 KB target again, and so is the aarch64 one.
+
+### Speed
+
+The shipped lean builds of v0.12.1 and v0.12.2, in alternating runs on a busy 16-core machine with
+about 900 processes. Lowest of seven rounds, and of two 20-second runs for the TUI:
+
+| CPU time | v0.12.1 | v0.12.2 |
+|---|---:|---:|
+| `shu -p` | 43.0 ms | 37.5 ms |
+| `shu -p --sort user` | 115.5 ms | 76.5 ms |
+| TUI at 4 Hz | 8.70 % of a core | 6.94 % of a core |
+
+These compare the two builds with each other. They are not the design-spec §8 figures, which are
+still v0.9.6's (`docs/benchmarks.md`).
+
+### Documentation
+
+- **Load average on AGNOS was listed as blocked upstream. It is not:** agnos keeps no load average
+  by policy, and points to a tally in userland. The roadmap and `state.md` say so now.
+- **`docs/cli-contract.md`** describes the `gpu:` line as it is printed: one entry for each
+  accelerator, with live figures only for a card whose driver publishes a busy percentage, and the
+  memory size for every other one. That rule is not new; the contract did not state it. It also names
+  the limit on a gateway's silence, and when `Esc` is heard in the `?` overlay.
+- **`src/gpu.cyr`'s header** said that ai-hwaccel reads no live GPU values at all. It does read some,
+  while it detects a card. mihi does not pass them on, which is why chakshu reads DRM sysfs itself.
+- **Sizes and versions brought up to date** in `README.md`, `docs/benchmarks.md` and
+  `docs/design-spec.md`. The README still named 664 KB for the lean binary and cyrius 6.5.41.
+- **`CONTRIBUTING.md` and `CLAUDE.md`** named cyrius 5.9.32, the compiler's old name and old test
+  counts.
+
+### Warnings
+
+- **Lean build:** the ten `undefined function 'bayan_json_v_*'` warnings stay. They are ai-hwaccel
+  2.6.0's, on a path that nothing here calls.
+- **AI build:** the `refusing to overwrite` notice is gone. The four expected `nolibc.cyr`
+  redefinitions stay.
+
+### Verified
+
+- `scripts/check.sh` **24 / 24**: monitor 410 and AI 69, the monitor suite and `shu -p` on aarch64
+  under qemu, PTY 19 / 19 against both `shu` and the DCE'd `shu`, the with-logs privacy smoke, the
+  hoosh-stub smoke, and no-libc for both binaries.
+- `release.yml`'s build steps, by hand: both DCE'd binaries pass the smoke test, and the DCE'd
+  `shu-ai` also passes the with-logs and hoosh-stub smokes.
+- `tests/agnos_qemu.py` **37 / 37** on agnos 1.58.2, `-smp 4`. The machine was too busy for the
+  harness's 40-second wait for the boot, so this run used KVM and a longer wait.
+- On aarch64 under qemu, `scripts/smoke.sh` and the whole PTY suite passed as well, once each. They
+  are not in CI there.
+- 71 command lines on the shipped lean builds of v0.12.1 and v0.12.2: exit codes the same in all of
+  them, and output the same but for the live readings of `-p` and the message for a very low number,
+  which six of the lines ask for. Without `/proc`, six more: v0.12.1 exits 1 on each, v0.12.2 as it
+  does elsewhere.
+- 75 command lines on the shipped `shu-ai` builds of v0.12.1 and v0.12.2, with no gateway listening:
+  exit codes the same in all of them, and output the same but for live readings and, on four of
+  them, the message for a very low number.
+- Both shipped `shu-ai` builds against a scripted gateway that closes the connection after each
+  reply, 11 kinds of reply for `--explain` and 10 for the `?` overlay, and against a closed port: the
+  two end the same way. Against hoosh 3.0.2 with a stand-in provider they give the same answers, and
+  differ on `Esc` and SIGTERM in a silence as described above.
+- The ten-minute limit itself was not waited out: a unit test shortens it to 0.3 seconds, and a build
+  with 3 seconds showed `--explain`'s message and exit 1, and ended a `?` overlay whose gateway sent
+  words, no `[DONE]`, and nothing more.
+
+Not run: a manual TUI session, and any aarch64 or AGNOS hardware.
+
 ## [0.12.1] — 2026-10-31 — what the 1.0 freeze would have locked in
 
 A patch, corrective only. It fixes four defects in output the v1.0 contract freezes, or in the

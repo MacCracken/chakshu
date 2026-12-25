@@ -157,7 +157,7 @@ Excluded: env vars, /home paths, file contents, network packets.
 
 - **HTTP `POST /v1/chat/completions`** to the `hoosh` gateway via `sandhi`'s HTTP client. Default `http://127.0.0.1:8088`; override with `$CHAKSHU_HOOSH_URL`. Model via `$CHAKSHU_MODEL`. Bearer auth via `$CHAKSHU_HOOSH_TOKEN` (hoosh 2.3.5+).
 - OpenAI request `{model, messages:[{role:"user", content:<prompt>}]}`; answer extracted from the response `content`.
-- The `?` overlay sets `"stream":true` and renders the **SSE** deltas incrementally into a modal overlay; **Esc/q cancels** (non-blocking poll). `--explain` is request→render (one-shot). On any failure it falls back to printing the redacted context.
+- The `?` overlay sets `"stream":true` and renders the **SSE** deltas incrementally into a modal overlay; the answer ends at `[DONE]`, and **Esc/q cancels** (non-blocking poll at each event, and every 100 ms of silence). `--explain` is request→render (one-shot). On any failure it falls back to printing the redacted context.
 - ~~Caveat: `sandhi` dlopens libc~~ — **removed at v0.9.7.** TLS uses the Cyrius-native TLS 1.3 stack and DNS sandhi's own UDP resolver; `src/nolibc.cyr` hard-refuses the libssl bridge. No libc on any path.
 
 > If `hoosh` later exposes a Unix socket for internal use, a socket transport can be added behind the same `$CHAKSHU_HOOSH_URL` selection. For now it's HTTP.
@@ -266,7 +266,7 @@ current figures; two rows below are not yet defined well enough to check (roadma
 | Steady-state CPU at 1 Hz | < 0.5% of one core | ⚠ **missed at the last capture** — 0.600 % at v0.9.6 (benchmarks.md; 0.473 % mean at v0.9.0). The budget names no process count, and the cost is linear in it, so it is unsettled as well as missed (roadmap D1) |
 | Memory resident | < 8 MB | **met** — 4.56 MB, flat |
 | `-p` snapshot | < 30 ms of work | met — ~12 ms (plus a deliberate 100 ms sample window) |
-| Lean `shu` binary | **< 768 KB** | met by the **shipped (DCE'd)** binary, which is what this row has always measured: 483,816 B with cmdit (v0.12.0). The plain build, 791,016 B, is over; it carries cmdit's unreachable code. Roadmap D1/D2's §8 pass should name the shipped binary in the target itself |
+| Lean `shu` binary | **< 768 KB** | met by the **shipped (DCE'd)** binary, which is what this row has always measured: 275,296 B at v0.12.2 (cyrius 6.7.24). The plain build is inside it too, at 542,936 B; at v0.12.0 and v0.12.1 it was over (791,016 B). Roadmap 0.13.0's §8 pass should name the shipped binary in the target itself |
 
 ### On the binary-size target (revised at v0.9.0)
 
@@ -274,16 +274,16 @@ This originally read **`< 256 KB`**. That figure was set at M0, before chakshu t
 its dependencies, and it is not reachable while the lean monitor links `mihi` (for
 identity probes) and `ai-hwaccel` (for the GPU panel):
 
-- The binary peaked at 861 KB and is now 622 KB. The single biggest win —
+- The binary peaked at 861 KB and was 622 KB at v0.9.0. The single biggest win —
   −290 KB — came from getting bayan's 641 KB monolith out of the closure by fixing
   two upstream repos (see `docs/development/p1-sweep-findings.md`).
 - **No chakshu-side lever remains.** The remaining safe stdlib drops (`bench`,
   `freelist`, `tagged`, `slice`) total ~25 KB combined.
-- **DCE is not a lever either.** Since cycc 6.5.16 the compiler emits every
-  *declared* stdlib module. From cycc 6.5.16 to 6.5.73 `CYRIUS_DCE=1` NOPed dead code
-  in place and produced a byte-identical binary — a parity check, not an optimizer.
-  **Cyrius 6.6.0 restored real pruning**: the lean build is 608,328 B plain and
-  399,432 B DCE'd, and `release.yml` ships the pruned one.
+- **DCE was not a lever then.** Since cycc 6.5.16 the compiler emits every
+  *declared* stdlib module, and from cycc 6.5.16 to 6.5.73 `CYRIUS_DCE=1` NOPed dead
+  code in place and produced a byte-identical binary — a parity check, not an
+  optimizer. **Cyrius 6.6.0 restored real pruning**, and `release.yml` ships the pruned
+  binary: 275,296 B at v0.12.2, against 542,936 B plain.
 
 The rest is bulk inside the mihi/ai-hwaccel dist bundles, which is upstream work,
 not chakshu's. Rather than carry a permanently-red target, §8 now states a number
@@ -293,7 +293,7 @@ at ~1.7 MB, htop more once its ncurses and libc are counted, and `shu` is
 self-contained with neither.
 
 `shu-ai` is explicitly out of scope for this budget: it is the opt-in heavy build
-(~3.2 MB) and carries the TLS/HTTP chain by design.
+(922 KB as shipped at v0.12.2) and carries the TLS/HTTP chain by design.
 
 
 ---

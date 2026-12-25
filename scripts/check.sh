@@ -73,6 +73,10 @@ check "monitor unit tests ($(grep -oE '[0-9]+ passed' /tmp/chk-test.log | head -
 python3 tests/literal_len_check.py > /tmp/chk-lit.log 2>&1 && rc=0 || rc=$?
 check "literal-length" $rc
 [ "$rc" = "0" ] || cat /tmp/chk-lit.log
+# Same script ci.yml runs. Needs /usr/bin/qemu-aarch64 (package qemu-user).
+sh scripts/aarch64-check.sh > /tmp/chk-a64.log 2>&1 && rc=0 || rc=$?
+check "aarch64: unit suite and shu -p under qemu" $rc
+[ "$rc" = "0" ] || tail -20 /tmp/chk-a64.log
 bash scripts/smoke.sh > /tmp/chk-smoke.log 2>&1 && rc=0 || rc=$?
 check "smoke (lean)" $rc
 [ "$rc" = "0" ] || tail -12 /tmp/chk-smoke.log
@@ -149,21 +153,8 @@ secfail=0
 # the FFI on-ramps. Comments tolerated; only includes flagged.
 ffi_hits=$(grep -rnE 'include "lib/(cffi|dynlib|fdlopen|pam)\.cyr"' src/ 2>/dev/null || true)
 [ -n "$ffi_hits" ] && { echo "      FFI/dynlib/pam library import:"; echo "$ffi_hits"; secfail=1; }
-# CLAUDE.md "heap-allocate large data", 64 KiB. Element size is scope-dependent:
-# module-scope `var X[N]` is N*8 bytes, function-local is N*1. Two rules, split by
-# column-1 anchoring. `# bigbuf-ok:` is the visible escape hatch.
-awk '
-  /bigbuf-ok:/ { next }
-  /^var [A-Za-z_][A-Za-z0-9_]*\[[0-9]+\]/ {
-    match($0, /\[[0-9]+\]/); s=substr($0,RSTART+1,RLENGTH-2); n=s+0;
-    if (n * 8 >= 65536) print "      "FILENAME":"FNR": large module-scope buffer ("n" elems = "n*8" bytes)"
-    next
-  }
-  /^[ \t]+var [A-Za-z_][A-Za-z0-9_]*\[[0-9]+\]/ {
-    match($0, /\[[0-9]+\]/); s=substr($0,RSTART+1,RLENGTH-2); n=s+0;
-    if (n >= 65536) print "      "FILENAME":"FNR": large stack buffer ("n" bytes)"
-  }' src/*.cyr > /tmp/chk-bigbuf.txt
-[ -s /tmp/chk-bigbuf.txt ] && { cat /tmp/chk-bigbuf.txt; secfail=1; }
+# CLAUDE.md "heap-allocate large data", 64 KiB. Same script ci.yml runs.
+sh scripts/bigbuf-check.sh > /tmp/chk-bigbuf.txt 2>&1 || { cat /tmp/chk-bigbuf.txt; secfail=1; }
 marked=$(grep -n 'privacy: DENY' $AI_SRC 2>/dev/null || true)
 bad_marker=$(echo "$marked" | grep -v 'return 0;' | grep . || true)
 [ -n "$bad_marker" ] && { echo "      marker not on a refusal line:"; echo "$bad_marker"; secfail=1; }

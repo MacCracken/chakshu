@@ -29,13 +29,13 @@ Two binaries (see [`docs/development/state.md`](docs/development/state.md) for t
 # Lean monitor — default `shu` (no AI deps)
 cyrius deps                                          # populate lib/ from cyrius.cyml
 cyrius build src/main.cyr build/shu                  # build
-cyrius test  tests/chakshu.tcyr                      # monitor tests (57)
+cyrius test  tests/chakshu.tcyr                      # monitor tests
 ./build/shu --version
 
 # AI build — `shu-ai` (ai/ sub-project; shares ../src/* so needs the env flag)
 cd ai && cyrius deps
 CYRIUS_ALLOW_PARENT_INCLUDES=1 cyrius build main.cyr build/shu-ai
-CYRIUS_ALLOW_PARENT_INCLUDES=1 cyrius test tests/chakshu-ai.tcyr   # AI tests (13)
+CYRIUS_ALLOW_PARENT_INCLUDES=1 cyrius test tests/chakshu-ai.tcyr   # AI tests
 ```
 
 ## Architecture
@@ -81,8 +81,9 @@ Build-specific entries + AI module:
    no-libc gate red-ed CI on a green tree because `grep -c` exits 1 on a zero
    count and `-e` killed the step; it was fine under check.sh, which has no `-e`.
    ⭐ Best: a gate both runners need goes in ONE shared script they each invoke
-   (`scripts/toolchain-pin-check.sh`, `scripts/nolibc-check.sh`) — two inline
-   copies diverge in shell flags even when the logic is identical.
+   (`scripts/toolchain-pin-check.sh`, `scripts/nolibc-check.sh`,
+   `scripts/bigbuf-check.sh`, `scripts/aarch64-check.sh`) — two inline copies
+   diverge in shell flags even when the logic is identical.
 4. Manual TUI check on a real terminal — type checks can't catch ANSI regressions or termios state leaks
 5. `python3 tests/agnos_qemu.py build/shu-agnos` if the change touches the AGNOS path.
    Not in `check.sh` or CI: it boots a real AGNOS kernel under QEMU and needs
@@ -97,10 +98,10 @@ Build-specific entries + AI module:
   ```cyrius
   fn main() { ... return 0; }
   var exit_code = main();
-  syscall(60, exit_code);
+  syscall(SYS_EXIT, exit_code);   # not a literal 60: exit is 0 on AGNOS
   ```
 - Study `cyrius/programs/*.cyr` and the `owl` repo before writing new code — both are working Cyrius binaries with patterns worth copying.
-- Never use raw `cat file | cc5` — always `cyrius build`.
+- Never use raw `cat file | cycc` — always `cyrius build`.
 
 ## Don't
 

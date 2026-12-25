@@ -45,6 +45,15 @@ def drive(key_events, args=None, timeout=5.0, shu_path=SHU_DEFAULT):
     os.write call (so 3-byte arrow sequences land as one packet).
     A short pause after each write lets the input loop consume the
     bytes before the next event arrives.
+
+    An element may also be a pair (needle, bytes): those bytes are sent only
+    once the output holds `needle`. Use it for a key that answers something on
+    the screen. On a loaded machine the pause above is shorter than one frame,
+    and a key that is sent before its prompt is drawn is typeahead, which the
+    kill confirm throws away on purpose.
+
+    In place of the bytes an element may hold a function: it is called with
+    the pid of shu. tests/hoosh_stub_smoke.py sends a signal that way.
     """
     if args is None:
         args = []
@@ -115,8 +124,16 @@ def drive(key_events, args=None, timeout=5.0, shu_path=SHU_DEFAULT):
                 pass
 
         if next_event < len(key_events):
+            event = key_events[next_event]
+            if isinstance(event, tuple):
+                needle, event = event
+                if needle not in sink:
+                    continue
             try:
-                os.write(fd, key_events[next_event])
+                if callable(event):
+                    event(pid)
+                else:
+                    os.write(fd, event)
                 next_event += 1
                 # Brief pause so the TUI's input loop reads/processes
                 # this event before the next arrives.
@@ -343,6 +360,10 @@ def _stdout_reader_gone(shu_path, args, nofile=None, keys=b""):
 
     `nofile` caps RLIMIT_NOFILE so that tui_run's epoll_create fails and it runs
     its degraded, signalfd-less loop (the R15 path, reproduced at ulimit -n 5).
+    There the reader leaves only once the first frame is complete. SIGPIPE keeps
+    its default action in that loop, so a reader that leaves in the middle of a
+    frame kills the process in the frame and not in the teardown. That loop never
+    refreshes, so after the frame the next write is the teardown's.
     """
     import resource
     import subprocess
@@ -362,8 +383,9 @@ def _stdout_reader_gone(shu_path, args, nofile=None, keys=b""):
                             start_new_session=True)
     os.close(wr)
     got = b""
-    deadline = time.time() + 4.0
-    while time.time() < deadline and b"\x1b[?1049h" not in got:
+    until = b"\x1b[?1049h" if nofile is None else b"[q] quit"
+    deadline = time.time() + 10.0
+    while time.time() < deadline and until not in got:
         r, _, _ = select.select([rd], [], [], 0.2)
         if r:
             d = os.read(rd, 4096)
@@ -393,7 +415,8 @@ def _kill_scenario(shu_path, burst):
     """Drive `shu --pid <victim>` and answer the kill confirm.
 
     burst=True  sends "ky" as ONE write (typeahead — must be refused).
-    burst=False sends "k", waits past the dwell, then "y" (must kill).
+    burst=False sends "k", waits for the prompt and past the dwell, then "y"
+    (must kill).
 
     Returns True if the victim survived. Waits for the alt-screen escape
     before sending anything, so the result reflects the confirm gate rather
@@ -425,6 +448,13 @@ def _kill_scenario(shu_path, burst):
                 os.write(fd, b"ky")
             else:
                 os.write(fd, b"k")
+                # The dwell runs from the prompt, not from the keypress.
+                deadline = time.time() + 5.0
+                while b"[y/N]" not in buf and time.time() < deadline:
+                    try:
+                        buf += os.read(fd, 65536)
+                    except (BlockingIOError, OSError):
+                        time.sleep(0.05)
                 time.sleep(0.6)
                 os.write(fd, b"y")
         except OSError:
@@ -537,8 +567,11 @@ def main():
     # ---------------- 5: kill confirm cancel ----------------
     # k (capture pid) → n (cancel — anything-but-y) → q
     # SAFETY: this never sends 'y' so no signal is ever sent.
+    # `n` waits for the prompt: arming the confirm flushes whatever was typed
+    # before it, so on a busy host a timed `n` and `q` were both thrown away and
+    # shu went on waiting for an answer.
     print("[5] kill confirm cancel")
-    out, rc = drive([b"k", b"n", b"q"], shu_path=shu)
+    out, rc = drive([b"k", (b"[y/N]", b"n"), b"q"], shu_path=shu)
     expect_rc("k + n + q exits 0", rc, 0, failures)
     expect_in("'Kill PID' confirm shown", b"Kill PID", out, failures)
     expect_in("'[y/N]' prompt shown", b"[y/N]", out, failures)
@@ -588,7 +621,7 @@ def main():
 
     # ---------------- 10: '?' overlay closes on a keypress ----------------
     print("[10] '?' overlay opens and closes on a key")
-    out, rc = drive([b"?", b"x", b"q"], shu_path=shu)
+    out, rc = drive([b"?", (b"[any key to close]", b"x"), b"q"], shu_path=shu)
     expect_rc("? + key + q exits 0", rc, 0, failures)
 
     # ---------------- 11: signal reaches the '?' overlay (R14) ----------
@@ -702,8 +735,8 @@ def main():
     print("[16] teardown restores cooked mode before it writes")
     got, was_raw, exited, status, lflag = _stdout_reader_gone(shu, [], nofile=5, keys=b"q")
     why = []
-    if b"\x1b[?1049h" not in got:
-        why.append("never saw the first frame on the pipe")
+    if b"[q] quit" not in got:
+        why.append("never saw the first complete frame on the pipe")
     if not was_raw:
         why.append("terminal was not raw while running (scenario vacuous)")
     if not exited:

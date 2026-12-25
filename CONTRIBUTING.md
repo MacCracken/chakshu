@@ -4,7 +4,7 @@ Thanks for wanting to help `chakshu` see clearly.
 
 ## Prerequisites
 
-- Cyrius toolchain 5.9.32+ (`cyrius` on `$PATH`) — <https://github.com/MacCracken/cyrius>
+- The Cyrius toolchain version that `cyrius.cyml` pins (`cyrius` on `$PATH`) — <https://github.com/MacCracken/cyrius>
 - A POSIX-ish host with `/proc` (Linux primary). `chakshu` reads `/proc` directly via syscalls; the kernel ABI is the contract, not procps.
 
 ## Development Workflow
@@ -25,7 +25,7 @@ cyrius test  tests/chakshu.tcyr
 ./build/shu --version
 ```
 
-There is no Makefile — `cyrius <subcommand>` is the whole build system. Never shell out to `cc5` directly.
+There is no Makefile — `cyrius <subcommand>` is the whole build system. Never call the compiler (`cycc`) directly.
 
 ## Scope Discipline
 
@@ -43,7 +43,7 @@ The [roadmap](docs/development/roadmap.md) is the source of truth for milestone 
 ## Testing
 
 - `tests/chakshu.tcyr` for unit tests
-- Smoke script lands at M0 close; until then, run `./build/shu --version` and `./build/shu --help` manually
+- `bash scripts/check.sh` runs what CI runs, in CI's order; run it before opening a PR. It needs `python3` and `qemu-aarch64` (Debian/Ubuntu: `qemu-user`) beside the toolchain
 - TUI features need a real terminal — type checks can't catch ANSI regressions
 
 ## License

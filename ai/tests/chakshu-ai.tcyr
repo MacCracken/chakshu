@@ -1,7 +1,8 @@
 # shu-ai test suite — the AI module (src/ai.cyr). Covers the pure,
 # verifiable parts: niyama-driven secret redaction (privacy-critical),
-# prompt assembly, and the hoosh JSON request/response marshalling. The
-# live POST itself needs a running hoosh gateway and is verified manually.
+# prompt assembly, the hoosh JSON request/response marshalling, where a stream
+# ends, and the limit on a gateway's silence. The POST and the overlay against a
+# gateway that answers are tests/hoosh_stub_smoke.py's.
 # Run from ai/: `cyrius test tests/chakshu-ai.tcyr`.
 #
 # Needs the AI dep chain: niyama (re2) + mihi (→ ai-hwaccel) for the
@@ -16,6 +17,7 @@ include "lib/niyama.cyr"
 include "../src/nolibc.cyr"
 include "../src/watch.cyr"
 include "../src/proc.cyr"
+include "../src/users.cyr"
 include "../src/processes.cyr"
 include "../src/ai.cyr"
 
@@ -24,6 +26,10 @@ include "../src/ai.cyr"
 # pure helpers, so provide the constants for a clean link.
 var EXIT_OK  = 0;
 var EXIT_ERR = 1;
+
+# And the two stderr helpers of cli.cyr that ai_explain calls.
+fn eprint_cstr(s) { eprint(s, strlen(s)); return 0; }
+fn eprintln(s) { eprint_cstr(s); eprint("\n", 1); return 0; }
 
 # Same reason: ai.cyr's overlay waits on the TUI's exit signalfd (v0.7.13 R14),
 # which tui.cyr owns and this suite does not include. -1 is the "no signalfd"
@@ -223,6 +229,65 @@ fn main() {
     assert_eq(ai_answer_scrub(&mx, mxn), 5, "and the scrub neutralizes both");
     assert_eq(memeq(&mx, "x?y?z", 5), 1, "encoded CSI and ESC from a reply -> '?'");
 
+    # ----- where a streamed answer ends (v0.12.2) -----------------------
+    # The callback used to skip `[DONE]` and leave the end to the gateway's
+    # close; with one that keeps the connection open the `?` overlay never came
+    # back. hoosh_stub_smoke.py drives the overlay itself.
+    test_group("ai.cyr — a stream ends at [DONE]");
+    var got[16];
+    store64(&got, 0);
+    store64(&got + 8, 0);
+    var ev_role = sandhi_sse_event_new("message", "{\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}", 0, 0);
+    assert_eq(_ai_stream_cb(&got, ev_role), 1, "an event without content goes on");
+    assert_eq(load64(&got), 0, "and counts nothing as rendered");
+    var ev_text = sandhi_sse_event_new("message", "{\"choices\":[{\"delta\":{\"content\":\"[DONE]\\n\"}}]}", 0, 0);
+    assert_eq(_ai_stream_cb(&got, ev_text), 1, "a delta whose text is [DONE] goes on");
+    assert_eq(load64(&got), 1, "and is rendered");
+    var ev_done = sandhi_sse_event_new("message", "[DONE]", 0, 0);
+    assert_eq(_ai_stream_cb(&got, ev_done), 0, "the [DONE] event stops the stream");
+    assert_eq(load64(&got), 1, "and is not rendered");
+    assert_eq(load64(&got + 8), 0, "and is not a cancel");
+
+    # ----- a gateway that never answers (v0.12.2) ------------------------
+    # A listening socket that nobody accepts from: the kernel completes the
+    # connect and takes the request, and no byte ever comes back. Both calls
+    # have to end at AI_SILENCE_MS, which is minutes long in the program.
+    # ⚠ Without the limit they never return: alarm(2) then ends the suite. The
+    # standard library has no name for it. 37 is its x86_64 Linux number, and that
+    # is the only target this suite runs on.
+    test_group("ai.cyr — a silent gateway is given up on");
+    assert_eq(AI_SILENCE_MS, 600000, "ten minutes, twice hoosh's own limit for a provider");
+    assert_eq(getenv("CHAKSHU_HOOSH_URL"), 0, "CHAKSHU_HOOSH_URL is not set (this group needs the default)");
+    var lfd = sys_socket(2, 1, 0);
+    var sa[16];
+    store64(&sa, 2);
+    store64(&sa + 8, 0);
+    store32(&sa + 4, INADDR_LOOPBACK());
+    var salen[8];
+    store64(&salen, 16);
+    assert_eq(sys_bind(lfd, &sa, 16), 0, "a loopback port is bound");
+    assert_eq(sys_listen(lfd, 4), 0, "and listens");
+    assert_eq(sys_getsockname(lfd, &sa, &salen), 0, "and has a number");
+    var lport = load8(&sa + 2) * 256 + load8(&sa + 3);
+    var lurl[64];
+    var lp = _ai_app(&lurl, 0, 64, "http://127.0.0.1:");
+    lp = _ai_app_n(&lurl, lp, 64, lport);
+    lp = _ai_app(&lurl, lp, 64, "/v1/chat/completions");
+    store8(&lurl + lp, 0);
+    AI_DEFAULT_HOOSH_URL = &lurl;
+    AI_SILENCE_MS = 300;
+    syscall(37, 30);
+    var ans[64];
+    var t0 = clock_now_ms();
+    assert_eq(ai_hoosh_explain("p", 1, &ans, 64), 0 - 4, "--explain's call answers -4, silence");
+    assert(clock_now_ms() - t0 >= 300, "after the limit, not before it");
+    var sr = ai_hoosh_stream("p", 1, &got);
+    assert_eq(sandhi_stream_err(sr), SANDHI_ERR_TIMEOUT, "the overlay's call times out");
+    syscall(37, 0);
+    sys_close(lfd);
+    # A port that nobody listens on is still "unreachable", not silence.
+    assert_eq(ai_hoosh_explain("p", 1, &ans, 64), 0 - 1, "a refused connect answers -1");
+
     # ----- the no-libc refusal (v0.11.0) --------------------------------
     # Since cyrius 6.6.9 lib/tls.cyr includes lib/fdlopen.cyr itself, so the
     # stdlib's four fdlopen entry points are always in this closure, and
@@ -247,4 +312,4 @@ fn main() {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+syscall(SYS_EXIT, exit_code);

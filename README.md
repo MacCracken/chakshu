@@ -20,7 +20,7 @@ The Sanskrit name **चक्षु** *chakṣu* means *the eye* / *the faculty 
 
 ## Status
 
-**v0.12.1 — monitor feature-complete and audited; v1.0 is gated on the criteria in
+**v0.12.2 — monitor feature-complete and audited; v1.0 is gated on the criteria in
 [docs/development/roadmap.md](docs/development/roadmap.md), not on features.** What works today:
 
 - **Plain snapshot** (`shu -p`) — host / uptime / load / mem / cpu / disk / net, GPU telemetry, and a
@@ -43,8 +43,9 @@ The Sanskrit name **चक्षु** *chakṣu* means *the eye* / *the faculty 
 - **AGNOS** (v0.9.3) — both `-p` and the **TUI** run on AGNOS, via a poll loop over `kbscan` #42 and
   `winsize` #60 in place of the Linux termios/SIGWINCH/epoll trio. See the caveats below.
 
-**Two binaries.** The default **`shu`** is the lean monitor (**664 KB**, no AI deps, no libc, no
-network); **`shu-ai`** adds the AI panel (**2.96 MB**; pulls `sandhi` / `niyama`).
+**Two binaries.** The default **`shu`** is the lean monitor (**275 KB** as released, no AI deps, no
+libc, no network); **`shu-ai`** adds the AI panel (**922 KB** as released; pulls `sandhi` /
+`niyama`).
 
 ### Running on AGNOS — read this first
 
@@ -70,7 +71,7 @@ chakshu builds and runs on AGNOS, but the platform constrains what a monitor can
   runs on the Cyrius-native TLS 1.3 stack and DNS on sandhi's own UDP resolver, so the AI build is
   now pure-syscall too. `--explain` and the `?` overlay work; `--with-logs` fails closed there,
   because its path validator canonicalises through procfs, which AGNOS does not have. The lean
-  `shu` is still the recommended AGNOS build — it is a quarter the size.
+  `shu` is still the recommended AGNOS build — it is a fifth of the size.
 - **Requires AGNOS ≥ 1.56.46.** Earlier kernels gave a ring-3 process only 12 KB of usable stack out
   of a mapped 2 MB page, so `shu -p` was page-fault-killed (`run: exit 142`). Fixed upstream in that
   cycle.
@@ -90,7 +91,7 @@ ark bazaar install btop
 # AGNOS / Cyrius native package manager (post-v1.0)
 pkg install chakshu
 
-# From source — Cyrius toolchain 6.5.41+ on $PATH
+# From source — the Cyrius toolchain version cyrius.cyml pins (6.7.24), on $PATH
 git clone https://github.com/MacCracken/chakshu
 cd chakshu
 
@@ -108,7 +109,7 @@ CYRIUS_ALLOW_PARENT_INCLUDES=1 cyrius build main.cyr build/shu-ai
 ./build/shu-ai
 ```
 
-Why two binaries? The Cyrius toolchain links every declared stdlib module into the binary (dead code is NOP'd, not dropped — — though as of Cyrius 6.6.0 `CYRIUS_DCE=1` prunes for real again, which is why the released lean binary is ~399 KB against the ~608 KB plain build). The AI dep chain (`sandhi`'s TLS/HTTP stack + `niyama`'s regex/unicode tables) would bloat every build to ~3.0 MB. Confining those deps to `ai/cyrius.cyml` keeps the default `shu` at ~399 KB released (~608 KB unpruned) — still smaller than btop's install and fully self-contained (no libc / ncurses). `shu-ai` is the opt-in heavy build. **As of v0.9.7 both binaries are pure no-libc** — statically linked, zero `NEEDED`, no `dlopen` of any kind: TLS runs on the Cyrius-native TLS 1.3 stack and DNS on sandhi's own UDP resolver.
+Why two binaries? The Cyrius toolchain links every declared stdlib module into the binary and keeps the unreachable code, unless `CYRIUS_DCE=1` is set, which is how the release is built. The AI dep chain (`sandhi`'s TLS/HTTP stack + `niyama`'s regex/unicode tables) would grow every build to 922 KB released (2.75 MB plain). Confining those deps to `ai/cyrius.cyml` keeps the default `shu` at 275 KB released (543 KB plain) — still smaller than btop's install and fully self-contained (no libc / ncurses). `shu-ai` is the opt-in heavy build. **As of v0.9.7 both binaries are pure no-libc** — statically linked, zero `NEEDED`, no `dlopen` of any kind: TLS runs on the Cyrius-native TLS 1.3 stack and DNS on sandhi's own UDP resolver.
 
 ---
 

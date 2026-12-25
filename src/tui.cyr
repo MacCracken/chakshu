@@ -1070,7 +1070,7 @@ fn tui_render_table_frame() {
             }
             # v0.9.1: prefer LIVE telemetry (busy%, vram used/total, temp) read
             # straight from DRM sysfs. Falls back to mihi's static capacity when
-            # the driver publishes nothing — see src/gpu.cyr for which drivers do.
+            # the driver publishes no busy percentage — see src/gpu.cyr.
             var gcard = gpu_card_for(gi, gname);
             if (gpu_emit_live(gcard) == 0) {
                 var gmem_b = mihi_gpu_memory_bytes(gi);

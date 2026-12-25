@@ -96,13 +96,14 @@ AEGIS_EVENT_LOG=/tmp/aegis.jsonl aegis &
 
 ## 6. The `?` overlay against a real gateway
 
-**Why not automated:** `tests/hoosh_stub_smoke.py` covers the transport with a stub
-and is a hard CI gate. What it cannot judge is whether a *real* model answer is
-readable in the overlay.
+**Why not automated:** `tests/hoosh_stub_smoke.py` covers the transport, and that `[DONE]`,
+`Esc`, `q` and SIGTERM end the overlay, with a stub, and is a hard CI gate. What it cannot
+judge is whether a *real* model answer is readable in the overlay.
 
 Needs `shu-ai` and a running hoosh:
 
 - The streamed answer wraps sensibly and does not corrupt the frame.
 - `Esc`/`q` cancels mid-stream and returns to the table cleanly.
+- `Esc` cancels while the model is still loading, before its first word.
 - `kill <pid>` while the overlay is open still exits (regression guard for the
-  v0.7.13 signal fix — scenario 11 covers it, but confirm with a real stream).
+  v0.7.13 signal fix — the stub smoke covers it, but confirm with a real stream).

@@ -41,7 +41,7 @@
 # comfortably under the 65,536-byte CI large-buffer gate, and the whole ring is
 # static so the render path allocates nothing per frame.
 var WATCH_MAX  = 64;
-var WATCH_REC  = 160;
+const WATCH_REC = 160;
 var _watch_lines[1280];
 var _watch_threat[64];
 var _watch_n     = 0;        # total events ever ingested (not capped)
@@ -215,7 +215,7 @@ fn watch_ingest_line(line) {
     # Display form: "HH:MM:SS  KIND  description". The date half of the ISO
     # timestamp is dropped — the panel shows a live tail, so the clock time is
     # what a reader needs and the row budget is tight.
-    var text[160];                 # == WATCH_REC; array sizes must be literals
+    var text[WATCH_REC];
     var pos = 0;
     var tl = strlen(&ts);
     if (tl >= 19) {

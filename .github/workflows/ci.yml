@@ -80,7 +80,7 @@ jobs:
         # `#ifndef CYRIUS_TARGET_AGNOS` gates in src/tui.cyr).
         #
         # ⚠ SCOPE, STATED HONESTLY: this is a COMPILE gate, not a behaviour gate.
-        # The full behavioural suite is tests/agnos_qemu.py (17 checks), which
+        # The full behavioural suite is tests/agnos_qemu.py, which
         # boots a real AGNOS kernel under QEMU and needs qemu + OVMF + mtools +
         # sibling agnos/agnoshi/gnoboot checkouts — none of which a hosted runner
         # has. It is run by hand before a release that touches the AGNOS path.
@@ -144,6 +144,19 @@ jobs:
         # is `cyrius test <test.cyr>`; using it explicitly avoids
         # the discovery surface entirely.
         run: cyrius test tests/chakshu.tcyr
+
+      - name: aarch64 — unit suite and `shu -p` under qemu
+        # v0.12.2. Not a release target; the gate is here because aarch64 shows
+        # faults that x86_64 hides. From v0.9.5 to v0.12.1 _proc_sort wrote
+        # 8 bytes past a local buffer: every x86_64 gate passed, and on aarch64
+        # the process table never rendered.
+        #
+        # ⚠ SHARED SCRIPT, invoked identically by scripts/check.sh. qemu-user
+        # provides /usr/bin/qemu-aarch64; the script fails if it is missing.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user > /dev/null
+          sh scripts/aarch64-check.sh
 
       - name: Smoke test (M0–M1 surface)
         # scripts/smoke.sh exercises the closed milestones — version
@@ -211,11 +224,15 @@ jobs:
         # sent.
         run: python3 tests/with_logs_smoke.py ai/build/shu-ai
 
-      - name: hoosh-stub smoke (shu-ai --explain end-to-end)
+      - name: hoosh-stub smoke (shu-ai --explain and the ? overlay)
         # Stands up a tiny OpenAI-shaped gateway and runs `shu-ai --explain`
         # against it (design-spec §10 / roadmap "--explain returns something
         # model-shaped" gate): exercises the sandhi HTTP POST, content
         # extraction, and the bearer-token header for real.
+        #
+        # v0.12.2: it also drives the `?` overlay under a PTY, against a stub
+        # that never closes a streamed reply. The overlay has to end at [DONE],
+        # on Esc or q, and on SIGTERM.
         #
         # PROMOTED TO A HARD GATE at v0.8.2 — this was the last
         # continue-on-error step in either workflow.
@@ -308,39 +325,13 @@ jobs:
             FAIL=1
           fi
 
-          # CLAUDE.md "heap-allocate large data", threshold 64 KiB.
+          # CLAUDE.md "heap-allocate large data", threshold 64 KiB. Element size
+          # is scope-dependent (module-scope x8, function-local x1), and src/ has
+          # sizes named by a `const` since v0.12.2; the script's header has the rules.
           #
-          # R20 (v0.7.13 P-1 sweep): this compared the BRACKET LITERAL against
-          # 65536 while calling it "bytes". Element size in Cyrius is
-          # scope-dependent — measured on 6.5.35:
-          #   module-scope `var X[N]`  -> N x 8 bytes (.bss)
-          #   function-local `var X[N]` -> N x 1 byte  (stack)
-          # so the old rule was 8x too lenient for globals and correct for
-          # locals. A blanket x8 would be worse: it flags 17 sites of which 16
-          # are legitimate stack buffers and would red the first push. Two rules
-          # instead, distinguished by column-1 anchoring (`var` at the start of
-          # a line is module scope; indented is a local).
-          #
-          # Also NR -> FNR: NR is cumulative across the whole glob, so every
-          # reported line number after the first file was wrong.
-          # Escape hatch: a line carrying `# bigbuf-ok:` plus a reason is skipped.
-          # Deliberate exceptions stay VISIBLE and reviewed in the diff rather
-          # than being hidden by quietly loosening the threshold.
-          awk '
-            /bigbuf-ok:/ { next }
-            /^var [A-Za-z_][A-Za-z0-9_]*\[[0-9]+\]/ {
-              match($0, /\[[0-9]+\]/); s=substr($0,RSTART+1,RLENGTH-2); n=s+0;
-              if (n * 8 >= 65536) print FILENAME":"FNR": large module-scope buffer ("n" elems = "n*8" bytes): "$0
-              next
-            }
-            /^[ \t]+var [A-Za-z_][A-Za-z0-9_]*\[[0-9]+\]/ {
-              match($0, /\[[0-9]+\]/); s=substr($0,RSTART+1,RLENGTH-2); n=s+0;
-              if (n >= 65536) print FILENAME":"FNR": large stack buffer ("n" bytes): "$0
-            }' src/*.cyr > /tmp/bigbuf.txt
-          if [ -s /tmp/bigbuf.txt ]; then
-            cat /tmp/bigbuf.txt
-            FAIL=1
-          fi
+          # ⚠ SHARED SCRIPT, invoked identically by scripts/check.sh. It was an
+          # inline copy here and another there until v0.12.2.
+          sh scripts/bigbuf-check.sh || FAIL=1
 
           # M3+ AI-privacy guards. CLAUDE.md: prompts carry only what the user
           # can already see in the TUI — no /home contents, no env vars, no

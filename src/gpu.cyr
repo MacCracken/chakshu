@@ -6,11 +6,13 @@
 # total memory, family, type. That is IDENTITY, probed once and cached, and it is
 # the right split: mihi explicitly does not own delta-sourced data.
 #
-# It cannot answer "what is the GPU doing right now", because ai-hwaccel is a
-# no-exec capability detector: it has no utilisation, temperature, power or clock
-# surface at all (verified — zero such functions in its 6,273-line bundle). Live
-# numbers from a vendor library would mean NVML or ROCm via FFI, which CLAUDE.md
-# forbids in the lean build.
+# It cannot answer "what is the GPU doing right now". ai-hwaccel does read live
+# values while it detects a card: for an AMD one the temperature, the power and the
+# busy percentage, from the sysfs nodes named below. But mihi runs that detection
+# once and keeps the result, and it passes on only how many cards there are and
+# each one's name, memory size, family and type. For an NVIDIA card ai-hwaccel
+# needs the program nvidia-smi, which mihi's probe does not run. Live numbers from
+# a vendor library would mean NVML or ROCm via FFI, which CLAUDE.md forbids.
 #
 # But the kernel already publishes them as plain text. amdgpu exposes
 # `gpu_busy_percent`, `mem_info_vram_used/total` and hwmon `temp1_input` under
@@ -26,6 +28,9 @@
 # publishes none of it — that needs NVML. So a card with no telemetry renders its
 # identity exactly as before and simply omits the live fields. Absence is normal,
 # not an error, and is never reported as one.
+#
+# `gpu_busy_percent` decides: a card that publishes a temperature or VRAM figures
+# but no busy percentage counts as one with no telemetry (see gpu_scan).
 
 var GPU_MAX_CARDS = 8;
 
@@ -156,7 +161,11 @@ fn _gpu_join(dir, leaf, out, cap) {
 # That matters on a mixed machine: an NVIDIA card contributes an entry to mihi's
 # list but publishes no telemetry, so pairing by index alone would attribute the
 # AMD card's utilisation to the NVIDIA one. Falls back to index order only when
-# the name carries no parseable ids AND the counts line up.
+# the name carries no parseable ids, and only for an index that has a telemetry
+# card.
+#
+# ⚠ Two cards of the same model carry the same ids, so both entries match the
+# first one and show its figures (roadmap, 0.13.0).
 fn gpu_card_for(mihi_idx, mihi_name) {
     var n = gpu_scan();
     if (n == 0) { return 0 - 1; }
@@ -288,9 +297,10 @@ fn gpu_has_telemetry(card) {
 # --- render helper ----------------------------------------------------
 
 # Emit the live telemetry suffix for one accelerator: " busy N%  vram U/T MiB
-# NN°C". Each field is emitted only if the driver publishes it, so a card with
-# no telemetry adds nothing at all and the line reads exactly as it did before
-# v0.9.1. Writes nothing and returns 0 when there is nothing to say.
+# NN°C". `card` is gpu_card_for's answer: -1, and so nothing at all, for a card
+# that publishes no busy percentage, whatever else it publishes. For the others
+# each field is emitted only if the driver publishes it. Returns 0 when nothing
+# was written.
 #
 # VRAM here is the LIVE used/total from mem_info_vram_*, which is a different
 # number from mihi_gpu_memory_bytes: that one is the accelerator's advertised

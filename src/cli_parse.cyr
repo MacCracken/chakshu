@@ -427,7 +427,8 @@ fn cli_parse(argc, argv, ai_build) {
 }
 
 # Parse the process's own command line. A scratch cmdit handle materializes it
-# (`/proc/self/cmdline` on Linux, the stdlib's own path on agnos).
+# through the stdlib: from the process's initial stack on Linux since cyrius
+# 6.7.21 (`/proc/self/cmdline` before), and by the stdlib's own path on agnos.
 fn cli_parse_process(ai_build) {
     var h = cmdit_new("shu");
     if (h == 0) {

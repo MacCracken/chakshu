@@ -1,14 +1,15 @@
 # processes.cyr — /proc/[pid] walker, two-sample CPU sampling, sort,
 # and top-N table render. Slice C of the M1 plain-snapshot arc.
 #
-# Per-process record layout (48 bytes; an array of these lives at
-# _proc_recs, sized PROC_MAX records):
+# Per-process record layout (PROC_REC_SIZE = 56 bytes; an array of these lives
+# at _proc_recs, sized PROC_MAX records):
 #
 #   off  0  pid           u64
 #   off  8  cpu_pct       u64 (htop convention — per-core × 100 max)
 #   off 16  rss           u64 (pages; ×4096 = bytes on x86_64/aarch64)
 #   off 24  state         u64 (low byte = ASCII state char R/S/D/Z/T)
 #   off 32  comm[16]      bytes (TASK_COMM_LEN, null-terminated)
+#   off 48  uid           i64 (-1 = not read yet; see proc_rec_uid)
 #
 # Sampling: sample 1 captures (pid → utime+stime) in a u64 hashmap;
 # sample 2 walks /proc again and computes the per-process tick delta
@@ -23,7 +24,9 @@
 
 # v0.9.5: 48 -> 56. The record was exactly full — pid/cpu/rss/state at +0..+31 and
 # comm at +32..+47 — so the USER column needed one more slot: uid at +48.
-var PROC_REC_SIZE      = 56;
+# v0.12.2: a `const`, so that _proc_sort can size its record buffer with it. That
+# buffer was a literal 48 and stayed one when this rose to 56.
+const PROC_REC_SIZE    = 56;
 # R5 (v0.7.13 P-1 sweep): raised 1024 -> 8192. The walk below breaks at
 # PROC_MAX *before* the sort runs, so on a host with more than PROC_MAX
 # processes the busiest one was simply absent from the table — the monitor
@@ -239,8 +242,9 @@ fn _proc_sort(sort_key) {
     # Insertion sort under the chosen comparator, shift-hole form.
     #
     # R6 (v0.7.13): the previous version swapped adjacent records with THREE
-    # memcpy(48) calls per shift step, and lib/string.cyr's memcpy is a byte
-    # loop — so every step moved 144 bytes one at a time. Lifting the record
+    # memcpy(48) calls per shift step (the record was 48 bytes then), and
+    # lib/string.cyr's memcpy was a byte loop — so every step moved 144 bytes one
+    # at a time. Lifting the record
     # into a hole once and shifting predecessors up costs one memcpy per step
     # plus two for the lift/drop: ~2.85x faster, measured. This matters far
     # more now that R5 raised PROC_MAX to 8192, where the old form cost
@@ -248,9 +252,16 @@ fn _proc_sort(sort_key) {
     #
     # Output is byte-identical and stability is preserved: the strict `> 0`
     # test means equal records never shift past one another.
+    #
+    # ⛔ v0.12.2: `tmp` holds a WHOLE record, so its size is PROC_REC_SIZE and not a
+    # number. It was `var tmp[48]` from v0.9.5, when the record grew to 56, until
+    # v0.12.1: each lift wrote the uid slot 8 bytes past the end of the buffer. On
+    # aarch64 those bytes are `s`, the loop counter, and the uid there is -1 for
+    # every sort but SORT_USER, so the sort restarted from 0 for ever and
+    # `shu -p` never printed a table.
     var s = 1;
     while (s < _proc_n) {
-        var tmp[48];
+        var tmp[PROC_REC_SIZE];
         memcpy(&tmp, _proc_recs + s * PROC_REC_SIZE, PROC_REC_SIZE);
         var j = s;
         while (j > 0) {

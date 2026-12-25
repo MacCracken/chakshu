@@ -6,7 +6,8 @@ one that was taken with a stated method.
 
 **Box:** AMD Ryzen 7 5800H (16 cores) · Arch Linux 7.1.10-arch1-1 · 283-293 processes at rest ·
 cyrius 6.5.41 · chakshu v0.9.6 · `build/shu` 663,704 B. Re-captured 2026-09-02 for the v0.9.6
-toolchain bump; every figure below was re-measured on 6.5.41, none carried forward.
+toolchain bump; every runtime figure below was re-measured on 6.5.41, none carried forward. The
+binary sizes were re-measured at v0.12.2.
 
 **A same-box 6.5.35 control was built and benchmarked alongside** (isolated `CYRIUS_HOME`, so
 `cycc` itself is 6.5.35 rather than only the vendored `lib/`). It is the only way to tell a
@@ -119,17 +120,21 @@ containing the cpu/disk/net rate line. The gap between them is the same 100 ms s
 
 ## Binary sizes
 
-| Artifact | Size | Note |
-|---|---|---|
-| `build/shu` (lean, x86_64) | 663,704 B | vs the revised < 768 KB target — met, ~120 KB headroom |
-| `build/shu-agnos` (lean, AGNOS) | 657,368 B | compile-gated in CI since v0.9.4 |
-| `ai/build/shu-ai` | 2,960,696 B | explicitly out of budget — the opt-in heavy build |
-| `build/shu` (lean, aarch64) | ~975,888 B | ⚠️ **over** the 768 KB target; aarch64 is not in the release matrix |
+Re-measured at v0.12.2 on cyrius 6.7.24. Unlike the runtime figures above, none of these is from
+v0.9.6. The release ships the two DCE'd binaries (`CYRIUS_DCE=1`).
+
+| Artifact | Plain | DCE'd | Note |
+|---|---|---|---|
+| `build/shu` (lean, x86_64) | 542,936 B | **275,296 B** | both inside the < 768 KB target |
+| `build/shu-agnos` (lean, AGNOS) | 551,208 B | — | compile-gated in CI since v0.9.4 |
+| `build/shu-aarch64` (lean) | 682,240 B | — | inside the target; run in CI under qemu since v0.12.2, not in the release matrix |
+| `ai/build/shu-ai` | 2,751,344 B | **922,440 B** | explicitly out of budget — the opt-in heavy build |
+| `ai/build/shu-ai-agnos` | 2,742,928 B | — | |
 
 The 768 KB figure is a revision made at v0.9.0. The original 256 KB came from M0, before chakshu
-took its dependencies, and is unreachable while the lean build links mihi + ai-hwaccel. `CYRIUS_DCE=1`
-emits a **byte-identical** binary since cycc 6.5.16, so it is a parity check rather than an optimiser
-— the remaining bulk is upstream bundle size, not chakshu code.
+took its dependencies, and was unreachable with the toolchain of that time while the lean build
+linked mihi + ai-hwaccel. From cycc 6.5.16 to 6.5.73 `CYRIUS_DCE=1` emitted a byte-identical binary;
+since 6.6.0 it drops unreachable code again.
 
 ---
 

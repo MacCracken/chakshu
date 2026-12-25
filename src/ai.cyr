@@ -849,6 +849,25 @@ fn _ai_system_summary(out, cap) {
 var AI_DEFAULT_HOOSH_URL = "http://127.0.0.1:8088/v1/chat/completions";
 var AI_DEFAULT_MODEL     = "default";
 
+# The longest silence a hoosh call accepts, in ms (v0.12.2). `--explain` hears nothing
+# until the whole answer is ready, so this has to be longer than any model takes: it is
+# twice the 300 s that hoosh itself gives a silent provider. It is there for a gateway
+# that never closes. sandhi sends `Connection: close, TE` since 1.14.1, and a server that
+# compares that header with the bare word `close` keeps the connection open; after a reply
+# without a Content-Length the client then has no other end to wait for.
+#
+# On AGNOS it is the limit that the standard library's sockets have there anyway.
+#ifdef CYRIUS_TARGET_AGNOS
+var AI_SILENCE_MS = 30000;
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+var AI_SILENCE_MS = 600000;
+#endif
+
+# How often the `?` overlay looks for Esc, q and an exit signal while the gateway is
+# silent, in ms.
+var AI_CANCEL_POLL_MS = 100;
+
 # Copy $name into `out`, or `fallback` when unset. Returns length.
 fn _ai_env_or(out, cap, name, fallback) {
     var v = getenv(name);
@@ -973,11 +992,19 @@ fn _ai_hoosh_headers() {
     return h;
 }
 
+# The options both hoosh calls share: the limit on silence. 0 (none) without memory.
+fn _ai_http_opts() {
+    var o = sandhi_http_options_new();
+    if (o != 0) { sandhi_http_options_read_ms(o, AI_SILENCE_MS); }
+    return o;
+}
+
 # POST the prompt to hoosh as an OpenAI chat request; write the answer
 # into `out`. Returns:
-#   >=0 answer length | -1 transport error | -2 non-200 | -3 no content.
-# Happy-path needs a live hoosh to verify; the failure paths degrade
-# gracefully (caller falls back to the redacted-context preview).
+#   >=0 answer length | -1 transport error | -2 non-200 | -3 no content |
+#   -4 AI_SILENCE_MS without a byte before the reply had ended.
+# On a failure the caller falls back to the redacted-context preview.
+# tests/hoosh_stub_smoke.py runs this against a stub gateway.
 fn ai_hoosh_explain(prompt, plen, out, cap) {
     var url[512];
     _ai_env_or(&url, 512, "CHAKSHU_HOOSH_URL", AI_DEFAULT_HOOSH_URL);
@@ -1000,8 +1027,9 @@ fn ai_hoosh_explain(prompt, plen, out, cap) {
     store8(&body + bp, 0);
 
     var h = _ai_hoosh_headers();
-    var resp = sandhi_http_post(&url, h, &body, bp);
+    var resp = sandhi_http_post_opts(&url, h, &body, bp, _ai_http_opts());
     if (resp == 0) { return 0 - 1; }
+    if (sandhi_http_err_kind(resp) == SANDHI_ERR_TIMEOUT) { return 0 - 4; }
     var st = sandhi_http_status(resp);
     if (st == 0)   { return 0 - 1; }   # no HTTP status → transport failure
     if (st != 200) { return 0 - 2; }
@@ -1120,6 +1148,13 @@ fn ai_explain(pid) {
     eprint_cstr("chakshu: hoosh ");
     if (rc == 0 - 1)   { eprint_cstr("unreachable at "); }
     elif (rc == 0 - 2) { eprint_cstr("returned a non-200 status — "); }
+    elif (rc == 0 - 4) {
+        var secs[24];
+        _proc_int_to_cstr(AI_SILENCE_MS / 1000, &secs);
+        eprint_cstr("sent nothing for ");
+        eprint_cstr(&secs);
+        eprint_cstr(" s and had not ended its reply — ");
+    }
     else               { eprint_cstr("response had no content field — "); }
     eprint_cstr(&url);
     eprintln("; showing the redacted context that would be sent:");
@@ -1269,11 +1304,16 @@ fn _ai_stream_check_cancel() {
 }
 
 # Per-event SSE callback. sandhi parses the stream and calls this with each
-# parsed event; `ctx` is an i64* the cb bumps per rendered delta so the
-# caller can fall back when nothing arrived. OpenAI deltas carry
+# parsed event. `ctx` is two i64s for the caller: how many deltas were
+# rendered, and 1 once the user cancelled. OpenAI deltas carry
 # `"delta":{"content":"…"}` — _ai_extract_content's `"content":"` needle
-# matches; the `[DONE]` sentinel has no content and is skipped. Returns
-# 1 to continue, 0 to stop (Esc/q).
+# matches. Returns 1 to continue, 0 to stop: the user cancelled, or the
+# answer is complete.
+#
+# ⛔ THE ANSWER ENDS AT `[DONE]`, NOT WHEN THE CONNECTION CLOSES (v0.12.2).
+# The sentinel used to be skipped, so the stream ended only when the gateway
+# hung up. One that keeps the connection open left the finished answer on the
+# screen without its prompt, and neither a key nor SIGTERM ended it.
 fn _ai_stream_cb(ctx, ev) {
     var data = sandhi_sse_event_data(ev);
     if (data != 0) {
@@ -1284,14 +1324,34 @@ fn _ai_stream_cb(ctx, ev) {
             store64(ctx, load64(ctx) + 1);
         }
     }
-    if (_ai_stream_check_cancel() == 1) { return 0; }
+    if (_ai_stream_idle(ctx, 0) == 0) { return 0; }
+    if (data != 0) {
+        if (streq(data, "[DONE]") == 1) { return 0; }
+    }
+    return 1;
+}
+
+# sandhi's idle turn (v0.12.2): called each AI_CANCEL_POLL_MS in which the
+# gateway sent nothing, with the same `ctx`. Returns 1 to go on waiting, 0 once
+# the user cancelled. Until v0.12.2 the keys and the exit signal were looked at
+# only when an event arrived, so neither a key nor SIGTERM ended the overlay
+# while a model was still loading. ⚠ Two silences get no turn. One is the wait
+# for the reply's head: hoosh sends that at once, and with a gateway that does not,
+# AI_SILENCE_MS is the limit. The other is a gateway that sends SSE comments more
+# often than AI_CANCEL_POLL_MS: they are no events, but they are bytes. hoosh sends
+# one each 15 s. On AGNOS the turns need agnos 1.57.18 or later.
+fn _ai_stream_idle(ctx, silent_ms) {
+    if (_ai_stream_check_cancel() == 1) {
+        store64(ctx + 8, 1);
+        return 0;
+    }
     return 1;
 }
 
 # Stream the hoosh answer, rendering deltas as they arrive via _ai_stream_cb.
-# `rendered_ctx` is an i64* the cb bumps per delta. Adds "stream":true to the
-# OpenAI request. Returns sandhi_http_stream's result (informational).
-fn ai_hoosh_stream(prompt, plen, rendered_ctx) {
+# `ctx` is the callback's two i64s, zeroed by the caller. Adds "stream":true to
+# the OpenAI request. Returns sandhi's stream result (informational).
+fn ai_hoosh_stream(prompt, plen, ctx) {
     var url[512];
     _ai_env_or(&url, 512, "CHAKSHU_HOOSH_URL", AI_DEFAULT_HOOSH_URL);
     var model[128];
@@ -1312,13 +1372,19 @@ fn ai_hoosh_stream(prompt, plen, rendered_ctx) {
     store8(&body + bp, 0);
 
     var h = _ai_hoosh_headers();
-    return sandhi_http_stream(&url, "POST", h, &body, bp, &_ai_stream_cb, rendered_ctx);
+    var o = _ai_http_opts();
+    if (o != 0) {
+        sandhi_http_options_idle_ms(o, AI_CANCEL_POLL_MS);
+        sandhi_http_options_idle_cb(o, &_ai_stream_idle);
+    }
+    return sandhi_http_stream_opts(&url, "POST", h, &body, bp, &_ai_stream_cb, ctx, o);
 }
 
 # `?` handler for the shu-ai TUI: take over the screen and STREAM hoosh's
 # answer for the selected pid, rendering deltas as they arrive (Esc/q
 # cancels). If nothing streams (gateway down / empty), fall back to the
-# redacted-context preview. Waits for a key; the caller repaints the frame
+# redacted-context preview, unless the user cancelled: that says nothing about
+# the gateway. Waits for a key; the caller repaints the frame
 # on return. Mirrors ai_explain's privacy + fallback semantics.
 fn ai_tui_explain(pid) {
     var prompt[2048];
@@ -1339,11 +1405,14 @@ fn ai_tui_explain(pid) {
         return 0;
     }
 
-    var rendered[8];
-    store64(&rendered, 0);
-    ai_hoosh_stream(&prompt, plen, &rendered);
+    var got[16];                 # deltas rendered; 1 once cancelled
+    store64(&got, 0);
+    store64(&got + 8, 0);
+    ai_hoosh_stream(&prompt, plen, &got);
 
-    if (load64(&rendered) == 0) {
+    if (load64(&got) == 0 && load64(&got + 8) == 1) {
+        _ai_puts("  cancelled.");
+    } elif (load64(&got) == 0) {
         # nothing streamed (gateway unreachable / empty) — show the context
         _ai_puts("  hoosh unavailable — redacted context that would be sent:\r\n\r\n");
         _ai_overlay_print(&prompt, plen);

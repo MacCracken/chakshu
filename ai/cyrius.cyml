@@ -12,7 +12,7 @@ description = "shu-ai — the AI-augmented build of chakshu (monitor + hoosh exp
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/chakshu"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "main.cyr"
@@ -22,7 +22,8 @@ test = "tests/chakshu-ai.tcyr"
 # Root manifest's stdlib list plus the AI chain. sandhi is consumed as a STDLIB
 # module (never a git dep) so its bare socket/tls constants resolve alongside
 # net/tls; the async..thread_local entries are sandhi's transitive references and
-# unicode is niyama's.
+# unicode is niyama's. bayan has no [deps.bayan] block (it had one until v0.12.2, and
+# every resolve warned about it): lib/ws.cyr includes the toolchain's own lib/bayan.cyr.
 # ⛔ `fdlopen` and `dynlib` are deliberately ABSENT — they are the dlopen bridges.
 # TLS runs on
 # the native backend and ../src/nolibc.cyr hard-refuses the libssl path; see that
@@ -41,40 +42,32 @@ stdlib = [
 # These four blocks are kept in lockstep with the root manifest; do not drift.
 [deps.darshana]
 git = "https://github.com/MacCracken/darshana.git"
-tag = "1.7.0"
+tag = "1.8.1"
 modules = ["dist/darshana.cyr"]
 
 [deps.mihi]
 git = "https://github.com/MacCracken/mihi.git"
-tag = "1.3.2"
+tag = "1.4.0"
 modules = ["dist/mihi.cyr"]
 
 # Pin TRACKS mihi's own [deps.ai-hwaccel] tag, NOT ai-hwaccel's latest release.
 [deps.ai-hwaccel]
 git = "https://github.com/MacCracken/ai-hwaccel.git"
-tag = "2.5.5"
+tag = "2.6.0"
 modules = ["dist/ai-hwaccel.cyr"]
 
 # CLI parsing (v0.12.0): getopt-long core, help/version, typed errors. Its
 # dist/cmdit.deps names args alloc string io, all declared above.
 [deps.cmdit]
 git = "https://github.com/MacCracken/cmdit.git"
-tag = "1.5.0"
+tag = "1.5.3"
 modules = ["dist/cmdit.cyr"]
 
 # re2 secret redaction (src/ai.cyr). Git dep ONLY — cyrius >= 6.5.30 also ships
 # lib/niyama.cyr, and consuming it both ways would duplicate every niyama_* symbol.
-# The tag tracks the toolchain's fold (6.7.18 folds 1.1.0, byte-identical to the tag's
+# The tag tracks the toolchain's fold (6.7.24 folds 1.2.3, byte-identical to the tag's
 # dist): a different tag makes `cyrius build` warn that ./lib/ shadows the pinned lib.
 [deps.niyama]
 git = "https://github.com/MacCracken/niyama.git"
-tag = "1.1.0"
+tag = "1.2.3"
 modules = ["dist/niyama.cyr"]
-
-# Declared at the full bundle so ai-hwaccel's transitive dist/bayan-json.cyr sublib
-# does not land beside it. cyrius >= 6.5.39 keeps its own folded lib/bayan.cyr and
-# skips this artifact, so the tag selects no bytes — keep it naming what links.
-[deps.bayan]
-git = "https://github.com/MacCracken/bayan.git"
-tag = "1.11.1"
-modules = ["dist/bayan.cyr"]
